@@ -1,10 +1,10 @@
 name: update-data
 
-# 每月自动抓取 A股估值数据 → 重新生成 data.js/json → 提交 → Pages 自动重建
+# 每个交易日收盘后(北京 18:30)抓取 A股估值数据 → 重新生成 data.js/json → 提交 → Pages 自动重建
 on:
   workflow_dispatch:
   schedule:
-    - cron: "0 3 1 * *"
+    - cron: "30 10 * * 1-5"
 
 permissions:
   contents: write

@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 OUT = DATA / "panel"
 OUT.mkdir(exist_ok=True)
-# 以“上一个完整自然月”为截止，避免把当前未走完的月份当成整月
-END = pd.Timestamp.today().normalize().replace(day=1) - pd.Timedelta(days=1)
+# 每日收盘后更新：截止到当天最新收盘
+END = pd.Timestamp.today().normalize()
 
 
 def last_trading_day_month(df, col="close"):

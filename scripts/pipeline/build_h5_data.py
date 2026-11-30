@@ -119,8 +119,10 @@ def main():
             "plan": plan_for(hist),
         })
 
+    # 当前月标签是“月内最新收盘”，但 resample 的索引为月末，故取与今天的较小者
+    updated = min(last_date, pd.Timestamp.today().normalize())
     payload = {
-        "updated": last_date.strftime("%Y-%m-%d"),
+        "updated": updated.strftime("%Y-%m-%d"),
         "method": {
             "metric": "PB（市净率）十年百分位",
             "window": "滚动 10 年，最少 5 年",
