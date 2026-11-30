@@ -39,9 +39,10 @@
   function renderHero(it) {
     var zc = ZONE_CLASS[it.zone];
     var st = it.stats[it.zone] || {};
+    var mtxt = it.metric === "价格" ? "价格分位" : "估值";
     var text = "";
     if (st.fwd1 !== null && st.fwd1 !== undefined) {
-      text = "历史上 PB 处于「" + it.zone + "」区间时，未来 1 年平均 " +
+      text = "历史上" + mtxt + "处于「" + it.zone + "」区间时，未来 1 年平均 " +
         '<b class="' + (st.fwd1 >= 0 ? "up" : "down") + '">' + pct(st.fwd1) + "</b>，" +
         "上涨概率 <b>" + Math.round(st.win1 * 100) + "%</b>（" + st.n + " 个月样本）";
       if (st.fwd3 !== null && st.fwd3 !== undefined) {
@@ -52,18 +53,26 @@
       if (st.n < 36) text += " 该区间样本较少，仅供参考。";
     }
 
-    var gap = Math.abs(it.score - it.pe_pct);
-    var diverge = gap >= 20
-      ? '<p class="diverge">PB 分位与 PE 分位差异较大（PB ' +
-        it.score.toFixed(0) + " vs PE " + it.pe_pct.toFixed(0) +
-        "）：PE 受盈利周期扰动，本指标以 PB 为准。</p>"
-      : "";
+    var diverge = "";
+    if (it.pb != null && it.pe_pct != null) {
+      var gap = Math.abs(it.score - it.pe_pct);
+      if (gap >= 20) {
+        diverge = '<p class="diverge">PB 分位与 PE 分位差异较大（PB ' +
+          it.score.toFixed(0) + " vs PE " + it.pe_pct.toFixed(0) +
+          "）：PE 受盈利周期扰动，本指标以 PB 为准。</p>";
+      }
+    }
+
+    var hero = (it.hero || []).map(function (h) {
+      return "<div><span>" + h.label + "</span><b>" + h.value + "</b></div>";
+    }).join("");
+    var asof = it.as_of || data.updated;
 
     $("#hero").innerHTML =
       '<div class="hero-top">' +
         "<div>" +
           '<div class="idx-name">' + it.name + '<span class="code">' + it.code + "</span></div>" +
-          '<div class="idx-sub">数据截至 ' + data.updated + "</div>" +
+          '<div class="idx-sub">数据截至 ' + asof + "</div>" +
         "</div>" +
         '<div class="badge ' + zc + '">' + it.zone + "</div>" +
       "</div>" +
@@ -78,11 +87,7 @@
         "</div>" +
         '<div class="gauge-labels"><span>0</span><span>' + LO + "</span><span>" + HI + "</span><span>100</span></div>" +
       "</div>" +
-      '<div class="metrics">' +
-        "<div><span>PB</span><b>" + it.pb.toFixed(2) + "</b></div>" +
-        "<div><span>PE(TTM)</span><b>" + it.pe.toFixed(1) + "</b></div>" +
-        "<div><span>PE 分位</span><b>" + it.pe_pct.toFixed(0) + "</b></div>" +
-      "</div>" +
+      '<div class="metrics">' + hero + "</div>" +
       diverge +
       '<p class="takeaway">' + text + "</p>";
   }
@@ -121,6 +126,7 @@
   function renderPlan(it) {
     var pl = it.plan || { action: "hold", units: 0, tier: "30to70" };
     var score = it.score.toFixed(0);
+    var mname = it.metric === "价格" ? "价格分位" : it.metric + " 分位";
     var big, suffix, label, cls, sub;
 
     if (pl.action === "buy") {
@@ -128,19 +134,19 @@
       label = "买入 " + pl.units + " 份";
       big = String(pl.units);
       suffix = "份";
-      sub = "PB 分位 " + score + " · 低估，越跌越买";
+      sub = mname + " " + score + " · 低估，越跌越买";
     } else if (pl.action === "sell") {
       cls = "high";
-      label = "卖出 " + pl.sell_frac;
+      label = pl.sell_frac === "清仓" ? "清仓" : "卖出 " + pl.sell_frac;
       big = pl.sell_frac;
-      suffix = "仓位";
-      sub = "PB 分位 " + score + " · 高估第 " + pl.sell_stage + " 个月卖出";
+      suffix = pl.sell_frac === "清仓" ? "" : "仓位";
+      sub = mname + " " + score + " · 高估第 " + pl.sell_stage + " 个月卖出";
     } else {
       cls = "mid";
       label = "暂停定投";
       big = "0";
       suffix = "份";
-      sub = "PB 分位 " + score + " · 正常区，按兵不动";
+      sub = mname + " " + score + " · 正常区，按兵不动";
     }
 
     var rules = RULES.map(function (r) {
@@ -156,7 +162,7 @@
         '<div class="plan-sub">' + sub + "</div>" +
       "</div>" +
       '<div class="plan-rules">' + rules + "</div>" +
-      '<p class="footnote">每份为固定金额。低估区越跌越买，正常区停投，高估区连续 3 个月分批卖出（第 1 月卖 1/3，第 2 月卖剩余 1/2，第 3 月清仓）。历史回测年化：上证50 8.0% · 沪深300 7.8% · 中证500 11.5% · 创业板50 26.4%（无脑月投仅 3.6–5.1%）。</p>';
+      '<p class="footnote">每份为固定金额。低估区越跌越买，正常区停投，高估区连续 3 个月分批卖出（第 1 月卖 1/3，第 2 月卖剩余 1/2，第 3 月清仓）。规则仅作历史统计示例，不构成投资建议。</p>';
   }
 
   function renderChart(it) {
@@ -224,8 +230,11 @@
       dot.setAttribute("cy", y(p[1]));
       dot.style.display = "";
       tip.style.display = "block";
-      tip.innerHTML = "<b>" + p[0] + "</b><br>估值温度 " + p[1].toFixed(0) +
-        "<br>PB " + p[2].toFixed(2) + " · PE " + p[3].toFixed(1);
+      var labels = it.labels || ["PB", "PE"];
+      var line2 = "";
+      if (p[2] !== null && p[2] !== undefined) line2 += "<br>" + labels[0] + " " + p[2];
+      if (p[3] !== null && p[3] !== undefined) line2 += " · " + labels[1] + " " + p[3];
+      tip.innerHTML = "<b>" + p[0] + "</b><br>估值温度 " + p[1].toFixed(0) + line2;
       var px = (x(idx) / W) * rect.width;
       tip.style.left = Math.min(Math.max(px + 12, 6), Math.max(6, rect.width - 150)) + "px";
       tip.style.top = "6px";
@@ -255,7 +264,7 @@
     renderPlan(it);
     renderChart(it);
     renderStats(it);
-    document.title = it.name + " " + it.zone + " · A股指数估值红绿灯";
+    document.title = it.name + " " + it.zone + " · 全球资产估值红绿灯";
     $("#updated").textContent = data.updated;
     $("#updated2").textContent = data.updated;
   }

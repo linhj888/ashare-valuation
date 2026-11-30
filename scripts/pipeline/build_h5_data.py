@@ -78,7 +78,59 @@ def plan_for(hist):
             "sell_stage": stage, "sell_frac": frac}
 
 
-def main():
+DATA = ROOT / "data"
+TODAY = pd.Timestamp.today().normalize()
+
+
+def _fmtval(v):
+    if v is None or pd.isna(v):
+        return "—"
+    if abs(v) >= 1000:
+        return f"{v:,.0f}"
+    if abs(v) >= 100:
+        return f"{v:.1f}"
+    return f"{v:.2f}"
+
+
+def build_entry(name, code, metric, labels, v1_label, v2_label,
+                score, v1, v2, tr, as_of):
+    """通用条目：百分位打分 + 历史 + 区间统计 + 定投计划 + 展示用 hero。"""
+    d = pd.DataFrame({"s": score, "v1": v1, "v2": v2}).dropna(subset=["s"])
+    hist = []
+    for dt, row in d.iterrows():
+        v2v = None
+        if v2 is not None and pd.notna(row.v2):
+            v2v = round(float(row.v2), 2)
+        v1v = round(float(row.v1), 2) if pd.notna(row.v1) else None
+        hist.append([dt.strftime("%Y-%m"), round(float(row.s), 1), v1v, v2v])
+    last = d.iloc[-1]
+    hero = [
+        {"label": v1_label, "value": _fmtval(last.v1)},
+        {"label": v2_label, "value": _fmtval(last.v2) if v2 is not None else "—"},
+        {"label": "10年分位", "value": f"{last.s:.0f}"},
+    ]
+    dfstats = pd.DataFrame({"tr": tr})
+    low = score < LO
+    return {
+        "code": code,
+        "name": name,
+        "metric": metric,
+        "labels": labels,
+        "score": hist[-1][1],
+        "zone": zone_name(hist[-1][1]),
+        "as_of": as_of,
+        "hero": hero,
+        "history": hist,
+        "stats": {
+            "低估": monthly_stats(dfstats, low),
+            "正常": monthly_stats(dfstats, (score >= LO) & (score <= HI)),
+            "高估": monthly_stats(dfstats, score > HI),
+        },
+        "plan": plan_for(hist),
+    }
+
+
+def build_cn_indices():
     frames = {}
     for idx, name, code in SPEC:
         df = ir.load(idx)
@@ -99,17 +151,28 @@ def main():
                          round(float(row.pb), 2), round(float(row.pe), 2)])
 
         last = hist[-1]
+        asof = min(df.index[-1], TODAY)
         if last_date is None or df.index[-1] > last_date:
             last_date = df.index[-1]
 
+        pe_pct = round(float(scores["PE_TTM"].dropna().iloc[-1]), 1)
+        hero = [
+            {"label": "PB", "value": f"{last[2]:.2f}"},
+            {"label": "PE(TTM)", "value": f"{last[3]:.1f}"},
+            {"label": "PE 分位", "value": f"{pe_pct:.0f}"},
+        ]
         indices.append({
             "code": code,
             "name": name,
+            "metric": "PB",
+            "labels": ["PB", "PE"],
             "score": last[1],
             "zone": zone_name(last[1]),
+            "as_of": asof.strftime("%Y-%m-%d"),
+            "hero": hero,
             "pb": last[2],
             "pe": last[3],
-            "pe_pct": round(float(scores["PE_TTM"].dropna().iloc[-1]), 1),
+            "pe_pct": pe_pct,
             "history": hist,
             "stats": {
                 "低估": monthly_stats(df, low),
@@ -118,13 +181,58 @@ def main():
             },
             "plan": plan_for(hist),
         })
+    return indices, last_date
 
-    # 当前月标签是“月内最新收盘”，但 resample 的索引为月末，故取与今天的较小者
-    updated = min(last_date, pd.Timestamp.today().normalize())
+
+def build_global_indices():
+    out = []
+
+    shiller = pd.read_csv(DATA / "shiller_cape.csv", parse_dates=["Date"])
+    shiller = shiller.set_index("Date").sort_index()
+    shiller = shiller[shiller.index <= TODAY]
+    cape = pd.to_numeric(shiller["CAPE"], errors="coerce")
+    sp_pe = (pd.to_numeric(shiller["SP"], errors="coerce")
+             / pd.to_numeric(shiller["Earnings"], errors="coerce"))
+    sp_tr = pd.to_numeric(shiller["Real Total Return"], errors="coerce")
+    out.append(build_entry(
+        "标普500", "SPX", "CAPE", ["PE", "CAPE"], "PE(TTM)", "CAPE",
+        ir.pct(cape), sp_pe, cape, sp_tr,
+        shiller.index[-1].strftime("%Y-%m")))
+
+    ndx = pd.read_csv(DATA / "ndx_pe_monthly.csv", parse_dates=["month"])
+    ndx = ndx.set_index("month").sort_index()
+    ndx = ndx[ndx.index <= TODAY]
+    ndx_pe = pd.to_numeric(ndx["pe"], errors="coerce")
+    ndx_close = pd.to_numeric(ndx["close"], errors="coerce")
+    ndx_tr = (1 + ndx_close.pct_change().fillna(0) + 0.007 / 12).cumprod()
+    out.append(build_entry(
+        "纳斯达克100", "NDX", "PE", ["PE", "点位"], "PE", "点位",
+        ir.pct(ndx_pe), ndx_pe, ndx_close, ndx_tr,
+        ndx.index[-1].strftime("%Y-%m")))
+
+    gold = pd.read_csv(DATA / "gold_monthly.csv")
+    gold["Date"] = pd.to_datetime(gold["Date"], format="%Y-%m")
+    gold = gold.set_index("Date").sort_index()
+    gold = gold[gold.index <= TODAY]
+    g_price = pd.to_numeric(gold["Price"], errors="coerce")
+    g_ret = g_price.pct_change(12) * 100
+    out.append(build_entry(
+        "黄金 XAUUSD", "XAUUSD", "价格", ["金价", "近1年%"], "金价(美元)", "近1年%",
+        ir.pct(g_price), g_price, g_ret, g_price,
+        gold.index[-1].strftime("%Y-%m")))
+    return out
+
+
+def main():
+    cn, last_date = build_cn_indices()
+    indices = cn + build_global_indices()
+
+    # 顶部/页脚使用 A 股（每日）的更新时间
+    updated = min(last_date, TODAY)
     payload = {
         "updated": updated.strftime("%Y-%m-%d"),
         "method": {
-            "metric": "PB（市净率）十年百分位",
+            "metric": "十年百分位",
             "window": "滚动 10 年，最少 5 年",
             "low": LO,
             "high": HI,
@@ -139,7 +247,8 @@ def main():
     for it in indices:
         p = it["plan"]
         detail = p.get("sell_frac", "")
-        print(f'{it["name"]:6s} {it["zone"]} score={it["score"]:.0f} '
+        print(f'{it["name"]:10s} {it["metric"]:6s} {it["zone"]} '
+              f'score={it["score"]:.0f} as_of={it["as_of"]} '
               f'action={p["action"]} units={p["units"]} {detail}')
 
 

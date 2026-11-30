@@ -38,22 +38,38 @@ LEGU_RP = {"hs300": "hs300"}
 CSINDEX_CODES = ["000016", "H00016", "000300", "H00300", "000905", "H00905"]
 
 
+def _download(url, name, tries=4):
+    last = None
+    for _ in range(tries):
+        try:
+            r = requests.get(url, headers=HEADERS, timeout=60)
+            if r.ok and len(r.content) > 500:
+                (DATA / name).write_bytes(r.content)
+                print(name, len(r.content))
+                return
+            last = r.status_code
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+        time.sleep(5)
+    raise RuntimeError(f"download failed {name}: {last}")
+
+
 def fetch_shiller():
-    url = ("https://raw.githubusercontent.com/ukavlie/Shiller-PE-Ratio/"
-           "main/data/shiller_cape.csv")
-    r = requests.get(url, headers=HEADERS, timeout=60)
-    r.raise_for_status()
-    (DATA / "shiller_cape.csv").write_bytes(r.content)
-    print("shiller", len(r.content))
+    _download("https://raw.githubusercontent.com/ukavlie/"
+              "Shiller-PE-Ratio/main/data/shiller_cape.csv",
+              "shiller_cape.csv")
 
 
 def fetch_ndx():
-    url = ("https://raw.githubusercontent.com/ndaly111/StockFinances/main/"
-           "data/ndx_pe_monthly_worldperatio.csv")
-    r = requests.get(url, headers=HEADERS, timeout=60)
-    r.raise_for_status()
-    (DATA / "ndx_pe_monthly.csv").write_bytes(r.content)
-    print("ndx", len(r.content))
+    _download("https://raw.githubusercontent.com/ndaly111/StockFinances/"
+              "main/data/ndx_pe_monthly_worldperatio.csv",
+              "ndx_pe_monthly.csv")
+
+
+def fetch_gold():
+    _download("https://raw.githubusercontent.com/datasets/gold-prices/"
+              "main/data/monthly.csv",
+              "gold_monthly.csv")
 
 
 def fetch_treasury(start_year=1990):
@@ -143,3 +159,6 @@ def fetch_csindex():
 if __name__ == "__main__":
     fetch_csindex()
     fetch_legu()
+    fetch_shiller()
+    fetch_ndx()
+    fetch_gold()
